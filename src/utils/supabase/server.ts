@@ -1,6 +1,13 @@
-import { createServerClient } from "@supabase/ssr";
+import { createServerClient, CookieOptions } from "@supabase/ssr";
 import { getSupabaseAuthCookieOptions } from "@/utils/supabase/authCookies";
 import { cookies } from "next/headers";
+
+// Define a type for cookies to set, allows Vercel build to infer the type of cookies being set in the middleware
+type CookieToSet = {
+  name: string;
+  value: string;
+  options: CookieOptions;
+};
 
 export const createClient = async () => {
   const cookieStore = await cookies();
@@ -23,7 +30,7 @@ export const createClient = async () => {
         getAll() {
           return cookieStore.getAll();
         },
-        setAll(cookiesToSet) {
+        setAll(cookiesToSet: CookieToSet[]) {
           try {
             for (const { name, value, options } of cookiesToSet) {
               cookieStore.set(name, value, options);
