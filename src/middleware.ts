@@ -31,7 +31,7 @@ export async function middleware(request: NextRequest) {
             value: cookie.value,
           }));
         },
-        setAll(cookies) {
+        setAll(cookies: CookieToSet[]) {
           cookies.forEach(({ name, value, options }) => {
             response.cookies.set({
               name,
