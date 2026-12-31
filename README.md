@@ -1,7 +1,3 @@
-Funnybone!
-
-This is a modified version of Crackd.ai's frontend web application with a revamped image flow. Users can browse through a collection of humorous images, search for specific content, and filter images based on categories. The application is built using Next.js and provides a responsive and user-friendly interface for an enjoyable browsing experience.
-
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
 
 ## Getting Started

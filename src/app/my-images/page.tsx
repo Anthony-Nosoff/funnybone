@@ -1,134 +1,101 @@
 'use client'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
-  fetchCommonUseCategoriesAction,
-  fetchImagesGalleryAction,
-} from '@/app/actions/images'
-import { deleteImageAction } from '@/app/actions/images/delete-image'
-import { deleteCaptionsByImageAction } from '@/app/actions/captions/delete-captions-by-image'
-import { generatePresignedUrl, uploadImageFromUrl } from '@/app/actions/captions'
-import { uploadImageViaSignedUrl } from '@/utils/upload-image-signed-url'
-import { hasValidImageExtension, validExtensions } from '@/utils/valid-extension'
+  fetchUsedCommonUseImagesAction,
+} from '@/app/actions/images/fetch-used-common-use-images-action'
 import { useToast } from '@/hooks/use-toast'
 import { CaptionModal } from '@/components/ui/caption-modal'
 import LoadingScreen from '@/components/LoadingScreen'
 import { useCaptionGeneration } from '@/hooks/useCaptionGeneration'
-import { CommonUseCategory, ImageWithCaptions } from '@/utils/types'
+import { ImageWithCaptions } from '@/utils/types'
 import { toggleCaptionSave } from '@/utils/toggle-caption-save'
+import { deleteSlide } from '@/utils/delete-slide'
 import { roastAgain } from '@/utils/roast-again'
 import { loadSavedCaptionIds } from '@/utils/saved-caption-ids'
 import { useRouter } from 'next/navigation'
-import {
-  CaptionsFilter,
-  PhotoTabContent,
-  RecencyFilter,
-  SortOption,
-  UploadsFilter,
-} from '@/components/ui/my-images'
+import { PhotoTabContent } from '@/components/ui/my-images'
 import { checkAuthStatusAction } from '@/app/actions/auth/check-auth-status'
-import DeleteConfirmationModal from '@/components/ui/deleteConfirmationModal'
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-
-const RECENCY_MS: Record<Exclude<RecencyFilter, 'all'>, number> = {
-  '24h': 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
-  '30d': 30 * 24 * 60 * 60 * 1000,
-  '1y': 365 * 24 * 60 * 60 * 1000,
-}
-
-const getImageTimestamp = (image: ImageWithCaptions) =>
-  new Date(image.created_datetime_utc ?? 0).getTime()
-
-const getImageUpvotes = (image: ImageWithCaptions) =>
-  (image.captions ?? []).reduce((sum, caption) => sum + (caption.like_count ?? 0), 0)
-
-const SCROLL_BATCH_SIZE = 16
+  fetchImagesWithCaptionsAction,
+} from '../actions/images/fetch-images-with-captions-action'
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import DeleteConfirmationModal from '@/components/ui/deleteConfirmationModal'
 
 export default function UserImagesPage() {
-  const [images, setImages] = useState<ImageWithCaptions[]>([])
-  const [categories, setCategories] = useState<CommonUseCategory[]>([])
+  const [userImages, setUserImages] = useState<ImageWithCaptions[]>([])
   const [showCarousel, setShowCarousel] = useState(false)
-  const [selectedImageId, setSelectedImageId] = useState<string | null>(null)
+  const [selectedImageIndex, setSelectedImageIndex] = useState<number | null>(null)
   const generation = useCaptionGeneration()
   const cancelGeneration = generation.cancel
   const loadingRoast = generation.isLoading
   const [loadingImages, setLoadingImages] = useState(true)
-  const [isUploading, setIsUploading] = useState(false)
-  const [detailsImage, setDetailsImage] = useState<ImageWithCaptions | null>(null)
   const [savedCaptions, setSavedCaptions] = useState<string[]>([])
+  const [tab, setTab] = useState('uploaded')
+  const [communityImages, setCommunityImages] = useState<ImageWithCaptions[]>([])
   const [userId, setUserId] = useState<string | null>(null)
   const [currentCaptionIndex, setCurrentCaptionIndex] = useState(0)
-
-  // Search & filter states
   const [searchTerm, setSearchTerm] = useState('')
-  const [recency, setRecency] = useState<RecencyFilter>('all')
-  const [category, setCategory] = useState<string>('all')
-  const [uploads, setUploads] = useState<UploadsFilter>('all')
-  const [captionsFilter, setCaptionsFilter] = useState<CaptionsFilter>('all')
-  const [sortBy, setSortBy] = useState<SortOption>('newest')
-
   const { toast } = useToast()
   const router = useRouter()
 
-  // Infinite scroll state
-  const [visibleCount, setVisibleCount] = useState(SCROLL_BATCH_SIZE)
+  // new states for pagination and dropdown
+  const [visibleCount, setVisibleCount] = useState(8)
+  const [itemsPerPage, setItemsPerPage] = useState(8)
 
+  const dropdownItems = [4, 8, 12, 16, 20, 24]
+
+  // Fetch user images with captions on component mount
   useEffect(() => {
-    const loadData = async () => {
+    const fetchImages = async () => {
       try {
-        const [galleryImages, fetchedCategories] = await Promise.all([
-          fetchImagesGalleryAction(),
-          fetchCommonUseCategoriesAction().catch((err) => {
-            console.error('Error fetching categories:', err)
-            return [] as CommonUseCategory[]
-          }),
-        ])
-        setImages(galleryImages)
-        setCategories(fetchedCategories)
+        const images = await fetchImagesWithCaptionsAction()
+        setUserImages(images)
       } catch (error) {
-        console.error('Error fetching images:', error)
+        console.error('Error fetching user images:', error)
         toast({
           title: 'Error',
-          description: 'Failed to load images.',
+          description: 'Failed to load user images.',
         })
       } finally {
         setLoadingImages(false)
       }
     }
 
-    loadData()
+    fetchImages()
     loadUserInfo()
   }, [toast])
+
+  useEffect(() => {
+    const fetchCommunity = async () => {
+      try {
+        const images = await fetchUsedCommonUseImagesAction()
+        setCommunityImages(images)
+      } catch (error) {
+        console.error('Error fetching community images:', error)
+      }
+    }
+
+    fetchCommunity()
+  }, [])
 
   // Bootstrap saved captions so carousel can reflect initial save state
   useEffect(() => {
     loadSavedCaptionIds().then(setSavedCaptions)
-  }, [])
-
-  const loadUserInfo = async () => {
-    try {
-      const { userId: currentUserId } = await checkAuthStatusAction()
-      setUserId(currentUserId)
-    } catch (error) {
-      console.error('Error loading user info:', error)
-      setUserId(null)
-    }
-  }
+  }, [toast])
 
   const handleImageSelect = (imageId: string) => {
-    setSelectedImageId(imageId)
-    setShowCarousel(true)
+    const images = tab === 'community' ? communityImages : userImages
+    const index = images.findIndex((image) => image.id === imageId)
+    if (index >= 0) {
+      setSelectedImageIndex(index)
+      setShowCarousel(true)
+    }
   }
 
   const closeCarousel = useCallback(() => {
     cancelGeneration()
     setShowCarousel(false)
-    setSelectedImageId(null)
+    setSelectedImageIndex(null)
   }, [cancelGeneration])
 
   const handleCrackNewImage = () => {
@@ -136,55 +103,16 @@ export default function UserImagesPage() {
     router.push('/new')
   }
 
-  const currentImage = useMemo(
-    () => (selectedImageId ? images.find((img) => img.id === selectedImageId) ?? null : null),
-    [images, selectedImageId]
-  )
-
-  const isOwnerImage = Boolean(currentImage && userId && currentImage.profile_id === userId)
-  const hasOwnCaptions = Boolean(
-    currentImage &&
-      userId &&
-      currentImage.captions.some((caption) => caption.profile_id === userId)
-  )
-
-  const handleDeleteCurrentImage = async () => {
-    if (!currentImage) return
-
-    try {
-      if (isOwnerImage) {
-        await deleteImageAction(currentImage.url)
-        setImages((prev) => prev.filter((img) => img.id !== currentImage.id))
-        toast({
-          title: 'Deleted',
-          description: 'Your uploaded image and captions have been deleted.',
-        })
-      } else if (hasOwnCaptions) {
-        await deleteCaptionsByImageAction(currentImage.id)
-        setImages((prev) =>
-          prev.map((img) =>
-            img.id === currentImage.id
-              ? {
-                  ...img,
-                  captions: img.captions.filter((c) => c.profile_id !== userId),
-                }
-              : img
-          )
-        )
-        toast({
-          title: 'Deleted',
-          description: 'Your captions were removed from this image.',
-        })
-      }
-
-      closeCarousel()
-    } catch (error) {
-      console.error('Delete failed:', error)
-      toast({
-        title: 'Error',
-        description: 'Failed to delete image or captions.',
-      })
-    }
+  const handleDeleteCurrentImage = async (imageUrl: string) => {
+    await deleteSlide({
+      imageUrl,
+      isCommunity: tab === 'community',
+      communityImages,
+      setCommunityImages,
+      setUserImages,
+      closeCarousel,
+      toast,
+    })
   }
 
   useEffect(() => {
@@ -199,76 +127,56 @@ export default function UserImagesPage() {
   }, [showCarousel, closeCarousel])
 
   useEffect(() => {
-    if (selectedImageId !== null) {
+    if (selectedImageIndex !== null) {
       setCurrentCaptionIndex(0)
     }
-  }, [selectedImageId])
+  }, [selectedImageIndex])
 
-  const roastImage = async (targetImage: ImageWithCaptions | null = currentImage) => {
-    if (loadingRoast || !targetImage) return
+  const roastImage = async () => {
+    if (loadingRoast || selectedImageIndex === null) return
+    const currentImages = getCurrentImages()
+    const selectedImage = currentImages[selectedImageIndex]
 
     await roastAgain({
       kind: 'my-images',
       toast,
       generation,
-      imageId: targetImage.id,
-      imageUrl: targetImage.url,
+      imageId: selectedImage.id,
+      imageUrl: selectedImage.url,
       applyNewCaptions: (captions) => {
-        setImages((prev) =>
-          prev.map((img) =>
-            img.id === targetImage.id
-              ? { ...img, captions: [...captions, ...img.captions] }
-              : img
-          )
-        )
+        if (tab === 'community') {
+          const updatedImages = [...communityImages]
+          updatedImages[selectedImageIndex].captions = [
+            ...captions,
+            ...updatedImages[selectedImageIndex].captions,
+          ]
+          setCommunityImages(updatedImages)
+        } else {
+          const updatedImages = [...userImages]
+          updatedImages[selectedImageIndex].captions = [
+            ...captions,
+            ...updatedImages[selectedImageIndex].captions,
+          ]
+          setUserImages(updatedImages)
+        }
+        // Reset caption index to show the first new caption
         setCurrentCaptionIndex(0)
-        setSelectedImageId(targetImage.id)
-        setShowCarousel(true)
       },
     })
   }
 
-  const handleUploadImage = async (file: File) => {
-    if (!hasValidImageExtension(file.name)) {
-      toast({
-        title: 'Invalid Image Type',
-        description: `Please upload an image with one of these types: ${Array.from(
-          validExtensions
-        ).join(', ')}`,
-      })
-      return
-    }
+  const getCurrentImages = () => {
+    return tab === 'community' ? communityImages : userImages
+  }
 
-    setIsUploading(true)
+  // Load user information
+  const loadUserInfo = async () => {
     try {
-      const contentType = file.type.includes('/')
-        ? `image/${file.type.split('/')[1]}`
-        : 'image/jpeg'
-      const { presignedUrl, cdnUrl } = await generatePresignedUrl(contentType)
-      await uploadImageViaSignedUrl(file, presignedUrl)
-      const uploadedImageId = await uploadImageFromUrl(cdnUrl, false)
-
-      const newImage: ImageWithCaptions = {
-        id: uploadedImageId,
-        url: cdnUrl,
-        profile_id: userId,
-        created_datetime_utc: new Date().toISOString(),
-        captions: [],
-        category_ids: [],
-      }
-
-      setImages((prev) => [newImage, ...prev])
-      setSelectedImageId(uploadedImageId)
-      setShowCarousel(true)
+      const { userId: currentUserId } = await checkAuthStatusAction()
+      setUserId(currentUserId)
     } catch (error) {
-      console.error('Error uploading image:', error)
-      toast({
-        title: 'Upload Failed',
-        description:
-          error instanceof Error ? error.message : 'Failed to upload image.',
-      })
-    } finally {
-      setIsUploading(false)
+      console.error('Error loading user info:', error)
+      setUserId(null)
     }
   }
 
@@ -282,136 +190,52 @@ export default function UserImagesPage() {
 
   const normalizedSearchTerm = searchTerm.trim().toLowerCase()
 
-  const filteredAndSortedImages = useMemo(() => {
-    const now = Date.now()
-    const recencyCutoff = recency === 'all' ? null : now - RECENCY_MS[recency]
-    const categoryId = category === 'all' ? null : Number(category)
-
-    const filtered = images.filter((image) => {
-      if (normalizedSearchTerm) {
-        const matchId = image.id?.toLowerCase().includes(normalizedSearchTerm)
-        const matchUrl = image.url?.toLowerCase().includes(normalizedSearchTerm)
-        const matchDescription = String(image.image_description ?? '')
-          .toLowerCase()
-          .includes(normalizedSearchTerm)
-        const matchAdditionalContext = String(image.additional_context ?? '')
-          .toLowerCase()
-          .includes(normalizedSearchTerm)
-        const matchCelebrityRecognition = String(image.celebrity_recognition ?? '')
-          .toLowerCase()
-          .includes(normalizedSearchTerm)
-        const matchCaption = image.captions?.some((caption) =>
-          caption.content?.toLowerCase().includes(normalizedSearchTerm)
-        )
-
-        if (
-          !(
-            matchId ||
-            matchUrl ||
-            matchDescription ||
-            matchAdditionalContext ||
-            matchCelebrityRecognition ||
-            matchCaption
-          )
-        ) {
-          return false
-        }
-      }
-
-      if (recencyCutoff !== null && getImageTimestamp(image) < recencyCutoff) {
-        return false
-      }
-
-      if (categoryId !== null && !(image.category_ids ?? []).includes(categoryId)) {
-        return false
-      }
-
-      if (uploads === 'mine' && (!userId || image.profile_id !== userId)) {
-        return false
-      }
-
-      const captionCount = image.captions?.length ?? 0
-      if (captionsFilter === 'with' && captionCount === 0) {
-        return false
-      }
-      if (captionsFilter === 'without' && captionCount > 0) {
-        return false
-      }
-
-      return true
+  const filterImages = (images: ImageWithCaptions[], term: string) => {
+    if (!term) return images
+    return images.filter((image) => {
+      const matchId = image.id?.toLowerCase().includes(term)
+      const matchUrl = image.url?.toLowerCase().includes(term)
+      const matchDescription = String(image.image_description ?? '').toLowerCase().includes(term)
+      const matchAdditionalContext = String(image.additional_context ?? '')
+        .toLowerCase()
+        .includes(term)
+      const matchCelebrityRecognition = String(image.celebrity_recognition ?? '')
+        .toLowerCase()
+        .includes(term)
+      const matchCaption = image.captions?.some((caption) =>
+        caption.content?.toLowerCase().includes(term)
+      )
+      return (
+        matchId ||
+        matchUrl ||
+        matchDescription ||
+        matchAdditionalContext ||
+        matchCelebrityRecognition ||
+        matchCaption
+      )
     })
+  }
 
-    return [...filtered].sort((a, b) => {
-      switch (sortBy) {
-        case 'oldest':
-          return getImageTimestamp(a) - getImageTimestamp(b)
-        case 'most_captions': {
-          const diff = (b.captions?.length ?? 0) - (a.captions?.length ?? 0)
-          return diff !== 0 ? diff : getImageTimestamp(b) - getImageTimestamp(a)
-        }
-        case 'fewest_captions': {
-          const diff = (a.captions?.length ?? 0) - (b.captions?.length ?? 0)
-          return diff !== 0 ? diff : getImageTimestamp(b) - getImageTimestamp(a)
-        }
-        case 'most_upvotes': {
-          const diff = getImageUpvotes(b) - getImageUpvotes(a)
-          return diff !== 0 ? diff : getImageTimestamp(b) - getImageTimestamp(a)
-        }
-        case 'fewest_upvotes': {
-          const diff = getImageUpvotes(a) - getImageUpvotes(b)
-          return diff !== 0 ? diff : getImageTimestamp(b) - getImageTimestamp(a)
-        }
-        case 'newest':
-        default:
-          return getImageTimestamp(b) - getImageTimestamp(a)
-      }
-    })
-  }, [
-    images,
-    normalizedSearchTerm,
-    recency,
-    category,
-    uploads,
-    userId,
-    captionsFilter,
-    sortBy,
-  ])
+  const filteredUserImages = filterImages(userImages, normalizedSearchTerm)
+  const filteredCommunityImages = filterImages(communityImages, normalizedSearchTerm)
 
-  const visibleImages = filteredAndSortedImages.slice(0, visibleCount)
-  const hasMore = visibleCount < filteredAndSortedImages.length
+  // Pagination logic
+  const visibleImages = filteredUserImages.slice(0, visibleCount)
+  const hasMore = visibleCount < filteredUserImages.length
 
-  const loadMore = useCallback(() => {
-    setVisibleCount((prev) => prev + SCROLL_BATCH_SIZE)
-  }, [])
+  const loadMore = () => {
+    setVisibleCount((prev) => prev + itemsPerPage)
+  }
+
+  const handleItemsPerPageChange = (value: string) => {
+    const newValue = parseInt(value)
+    setItemsPerPage(newValue)
+    setVisibleCount(newValue)
+  }
 
   const handleSearchChange = (value: string) => {
     setSearchTerm(value)
-    setVisibleCount(SCROLL_BATCH_SIZE)
-  }
-
-  const handleRecencyChange = (value: RecencyFilter) => {
-    setRecency(value)
-    setVisibleCount(SCROLL_BATCH_SIZE)
-  }
-
-  const handleCategoryChange = (value: string) => {
-    setCategory(value)
-    setVisibleCount(SCROLL_BATCH_SIZE)
-  }
-
-  const handleUploadsChange = (value: UploadsFilter) => {
-    setUploads(value)
-    setVisibleCount(SCROLL_BATCH_SIZE)
-  }
-
-  const handleCaptionsFilterChange = (value: CaptionsFilter) => {
-    setCaptionsFilter(value)
-    setVisibleCount(SCROLL_BATCH_SIZE)
-  }
-
-  const handleSortByChange = (value: SortOption) => {
-    setSortBy(value)
-    setVisibleCount(SCROLL_BATCH_SIZE)
+    setVisibleCount(itemsPerPage)
   }
 
   const communityDeleteDescription = [
@@ -420,7 +244,8 @@ export default function UserImagesPage() {
   ].join(' ')
   const uploadedDeleteDescription =
     'Are you sure you want to delete this image and all of your captions generated for it?'
-
+  const currentImage =
+    selectedImageIndex === null ? null : getCurrentImages()[selectedImageIndex]
   const modalItems =
     currentImage?.captions?.map((caption) => ({
       id: caption.id,
@@ -429,7 +254,6 @@ export default function UserImagesPage() {
       isPublic: caption.is_public,
       isOwner: caption.profile_id === userId,
     })) ?? []
-
   const modalActionButtons = (
     <>
       <button
@@ -455,7 +279,7 @@ export default function UserImagesPage() {
       </button>
 
       <button
-        onClick={() => roastImage()}
+        onClick={roastImage}
         className="bg-white/10 text-white px-6 py-3 rounded-lg font-semibold 
                           hover:bg-white/20 transition-colors duration-200 flex items-center 
                           gap-2 border border-white/20"
@@ -477,18 +301,17 @@ export default function UserImagesPage() {
         Crack This Again
       </button>
 
-      {currentImage && (isOwnerImage || hasOwnCaptions) && (
+      {currentImage && (
         <DeleteConfirmationModal
-          onConfirmDelete={handleDeleteCurrentImage}
-          itemName={isOwnerImage ? 'this image' : 'your captions'}
+          onConfirmDelete={() => handleDeleteCurrentImage(currentImage.url)}
+          itemName={tab === 'community' ? 'your captions' : 'this image'}
           description={
-            isOwnerImage ? uploadedDeleteDescription : communityDeleteDescription
+            tab === 'community' ? communityDeleteDescription : uploadedDeleteDescription
           }
         />
       )}
     </>
   )
-
   const modalActions = (
     <div
       className="flex flex-col sm:flex-row gap-4 
@@ -497,16 +320,8 @@ export default function UserImagesPage() {
       {modalActionButtons}
     </div>
   )
-
   const modalEmptyState = (
     <div className="text-center text-white">
-      {currentImage && (
-        <img
-          src={currentImage.url}
-          alt={`Image ${currentImage.id}`}
-          className="h-[50vh] w-auto max-w-full object-contain rounded-lg mb-6 mx-auto"
-        />
-      )}
       <p className="text-lg mb-4">No captions available for this image</p>
       <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
         {modalActionButtons}
@@ -514,126 +329,126 @@ export default function UserImagesPage() {
     </div>
   )
 
-  const hasActiveFilters =
-    Boolean(normalizedSearchTerm) ||
-    recency !== 'all' ||
-    category !== 'all' ||
-    uploads !== 'all' ||
-    captionsFilter !== 'all'
-
   return (
     <div>
-      <PhotoTabContent
-        tabName="Images"
-        images={filteredAndSortedImages}
-        visibleImages={visibleImages}
-        loading={loadingImages}
-        hasMore={hasMore}
-        skeletonCount={SCROLL_BATCH_SIZE}
-        searchTerm={searchTerm}
-        handleSearchChange={handleSearchChange}
-        recency={recency}
-        handleRecencyChange={handleRecencyChange}
-        category={category}
-        handleCategoryChange={handleCategoryChange}
-        categories={categories}
-        uploads={uploads}
-        handleUploadsChange={handleUploadsChange}
-        captionsFilter={captionsFilter}
-        handleCaptionsFilterChange={handleCaptionsFilterChange}
-        sortBy={sortBy}
-        handleSortByChange={handleSortByChange}
-        handleImageSelect={handleImageSelect}
-        onCrackAgain={roastImage}
-        onViewDetails={setDetailsImage}
-        isCracking={loadingRoast}
-        onUploadImage={handleUploadImage}
-        isUploading={isUploading}
-        loadMore={loadMore}
-        emptyMessage={
-          hasActiveFilters
-            ? 'No photos match your search or filters.'
-            : 'No images available.'
-        }
-      />
+      {/* Tab switcher (Uploaded vs Community) - Centered with fixed width */}
+      <div className="flex justify-center mb-6">
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value as 'uploaded' | 'community')}
+          className="w-full max-w-[470px]"
+        >
+          <TabsList
+            className="relative flex justify-between w-full h-[36px] sm:h-[44px] 
+              bg-transparent rounded-3xl border border-[#666363] overflow-hidden p-0"
+          >
+            {/* Primary Slider */}
+            <div
+              className={`absolute top-0 left-0 h-[36px] sm:h-[44px] w-1/2 rounded-[16px] 
+                bg-primary dark:bg-primary/40
+                         transition-all duration-300 ${
+                          tab === "uploaded"
+                            ? "rounded-l-3xl rounded-r-none"
+                            : "rounded-r-3xl rounded-l-none"
+                        }`}
+              style={{
+                transform: `translateX(${tab === "uploaded" ? 0 : 100}%)`,
+              }}
+            />
 
-      {/* Image Details Dialog */}
-      <Dialog
-        open={Boolean(detailsImage)}
-        onOpenChange={(open) => {
-          if (!open) setDetailsImage(null)
-        }}
+            <TabsTrigger
+              value="uploaded"
+              className="relative w-1/2 h-full flex items-center justify-center
+                        text-xs sm:text-sm md:text-base font-normal leading-[120%]
+                        tracking-[-0.02em] z-10 transition-[color,border-color] 
+                        duration-200 text-gray-800 dark:text-[#9A9A9A]
+                        data-[state=active]:dark:text-primary 
+                        data-[state=active]:border-2 data-[state=active]:border-primary
+                        data-[state=active]:bg-transparent
+                        rounded-l-3xl rounded-r-none border-0 bg-transparent"
+              style={{ fontFamily: "'Poppins', sans-serif" }}
+            >
+              My Uploaded Photos
+            </TabsTrigger>
+            <TabsTrigger
+              value="community"
+              className="relative w-1/2 h-full flex items-center justify-center
+                        text-xs sm:text-sm md:text-base font-normal leading-[120%]
+                        tracking-[-0.02em] z-10 transition-[color,border-color] 
+                        duration-200 text-gray-800 dark:text-[#9A9A9A]
+                        data-[state=active]:dark:text-primary 
+                        data-[state=active]:border-2 data-[state=active]:border-primary
+                        data-[state=active]:bg-transparent
+                        rounded-r-3xl rounded-l-none border-0 bg-transparent"
+              style={{ fontFamily: "'Poppins', sans-serif" }}
+            >
+              Community Photos
+            </TabsTrigger>
+
+            {/* Vertical Border */}
+            <div
+              className="absolute top-0 bottom-0 w-[2px] bg-[#666363] z-0"
+              style={{ left: "50%" }}
+            />
+          </TabsList>
+        </Tabs>
+      </div>
+
+      {/* Tab Content - Full width container */}
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(value as 'uploaded' | 'community')}
+        className="w-full"
       >
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Image Details</DialogTitle>
-          </DialogHeader>
-          {detailsImage && (
-            <div className="space-y-4">
-              <div className="overflow-hidden rounded-lg border border-border bg-muted/30">
-                <img
-                  src={detailsImage.url}
-                  alt={`Image ${detailsImage.id}`}
-                  className="max-h-64 w-full object-contain mx-auto"
-                />
-              </div>
-              <dl className="grid grid-cols-1 gap-2 text-sm">
-                <div className="flex justify-between gap-4 border-b border-border/50 pb-2">
-                  <dt className="text-muted-foreground">Uploaded</dt>
-                  <dd className="text-right">
-                    {detailsImage.created_datetime_utc
-                      ? new Date(detailsImage.created_datetime_utc).toLocaleString()
-                      : '—'}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-4 border-b border-border/50 pb-2">
-                  <dt className="text-muted-foreground">Captions</dt>
-                  <dd>{detailsImage.captions.length}</dd>
-                </div>
-                <div className="flex justify-between gap-4 border-b border-border/50 pb-2">
-                  <dt className="text-muted-foreground">Total upvotes</dt>
-                  <dd>{getImageUpvotes(detailsImage)}</dd>
-                </div>
-                {detailsImage.category_ids && detailsImage.category_ids.length > 0 && (
-                  <div className="flex justify-between gap-4 border-b border-border/50 pb-2">
-                    <dt className="text-muted-foreground">Categories</dt>
-                    <dd className="text-right">
-                      {detailsImage.category_ids
-                        .map(
-                          (catId) =>
-                            categories.find((cat) => cat.id === catId)?.name ??
-                            String(catId)
-                        )
-                        .join(', ')}
-                    </dd>
-                  </div>
-                )}
-                {detailsImage.image_description && (
-                  <div className="space-y-1 border-b border-border/50 pb-2">
-                    <dt className="text-muted-foreground">Description</dt>
-                    <dd>{detailsImage.image_description}</dd>
-                  </div>
-                )}
-                {detailsImage.additional_context && (
-                  <div className="space-y-1 border-b border-border/50 pb-2">
-                    <dt className="text-muted-foreground">Additional context</dt>
-                    <dd>{detailsImage.additional_context}</dd>
-                  </div>
-                )}
-                {detailsImage.celebrity_recognition && (
-                  <div className="space-y-1">
-                    <dt className="text-muted-foreground">Celebrity recognition</dt>
-                    <dd>{detailsImage.celebrity_recognition}</dd>
-                  </div>
-                )}
-              </dl>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+        {/* Uploaded Photos Tab Content */}
+        <TabsContent value="uploaded">
+          <PhotoTabContent
+            tabName="Your Uploaded Photos"
+            images={filteredUserImages}
+            visibleImages={visibleImages}
+            loading={loadingImages}
+            hasMore={hasMore}
+            itemsPerPage={itemsPerPage}
+            dropdownItems={dropdownItems}
+            handleItemsPerPageChange={handleItemsPerPageChange}
+            searchTerm={searchTerm}
+            handleSearchChange={handleSearchChange}
+            handleImageSelect={handleImageSelect}
+            loadMore={loadMore}
+            emptyMessage={
+              normalizedSearchTerm
+                ? 'No photos match your search.'
+                : 'No uploaded images available.'
+            }
+          />
+        </TabsContent>
+
+        {/* Community Photos Tab Content */}
+        <TabsContent value="community">
+          <PhotoTabContent
+            tabName="Community Photos You've Used"
+            images={filteredCommunityImages}
+            visibleImages={filteredCommunityImages.slice(0, visibleCount)}
+            loading={false}
+            hasMore={visibleCount < filteredCommunityImages.length}
+            itemsPerPage={itemsPerPage}
+            dropdownItems={dropdownItems}
+            handleItemsPerPageChange={handleItemsPerPageChange}
+            searchTerm={searchTerm}
+            handleSearchChange={handleSearchChange}
+            handleImageSelect={handleImageSelect}
+            loadMore={loadMore}
+            emptyMessage={
+              normalizedSearchTerm
+                ? "No photos match your search."
+                : "You haven't used any community images yet."
+            }
+          />
+        </TabsContent>
+      </Tabs>
 
       {/* Carousel Modal */}
-      {showCarousel && currentImage && (
+      {showCarousel && selectedImageIndex !== null && (
         <CaptionModal
           items={modalItems}
           currentIndex={currentCaptionIndex}

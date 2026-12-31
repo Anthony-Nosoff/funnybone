@@ -5,17 +5,12 @@ export type Caption = {
   is_public: boolean
   profile_id: string
   humor_flavor_id?: number
-  like_count?: number
-  created_datetime_utc?: string
 }
 
 export type ImageWithCaptions = {
   id: string
   url: string
-  profile_id?: string | null
-  created_datetime_utc?: string
   captions: Caption[]
-  category_ids?: number[]
   image_description?: string | null
   additional_context?: string | null
   celebrity_recognition?: string | null
